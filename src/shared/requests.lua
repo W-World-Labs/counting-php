@@ -63,6 +63,7 @@ if op=='event' then
 end
 if op=='cached' then return out(c('GET',p..'homecache') or '')  end
 if op=='cache' then c('SET',p..'homecache',k,'EX',1); return '1' end
+if op=='snapshot' then return out({count=total('@'),rows=c('HGETALL',p..'groups:@')}) end
 if op=='read' then return out(total('@')) end
 if op=='digest' then return out(digest(k)) end
 if op=='grant' then c('SET',p..'grant:'..a,k,'EX',1800); return '1' end
@@ -108,6 +109,16 @@ local function series(scope,dims,member)
   c('HINCRBY',key,'province:'..prov,1)
   if city~='' then c('HINCRBY',key,'town:'..prov..'|'..city,1) end
  end
+ local cc,area,place=string.match(dims.locality or '','^([A-Z][A-Z])|([^|]+)|([^|]*)$')
+ if cc and cc==dims.country then
+  local function add(field)
+   if c('HEXISTS',key,field)==1 or tonumber(c('HGET',key,'areaFields') or 0)<1024 then
+    if c('HINCRBY',key,field,1)==1 then c('HINCRBY',key,'areaFields',1) end
+   end
+  end
+  add('area:'..cc..'|'..area)
+  if place~='' then add('place:'..cc..'|'..area..'|'..place) end
+ end
  local cat=dims.traffic or 'unknown'
  local auto=(cat=='bot' or cat=='proxy' or cat=='prefetch') and 1 or 0
  c('HINCRBY',key,'class:'..cat,1)
@@ -133,14 +144,14 @@ local function series(scope,dims,member)
 end
 local function metrics(scope)
  local raw=c('HGETALL',p..'v2:'..scope)
- local t={province={},town={},access={},exit={},heat={},traffic={},history={},countries={},recent={},uv=c('PFCOUNT',p..'uv:'..scope),pv=0}
+ local t={area={},place={},province={},town={},access={},exit={},heat={},traffic={},history={},countries={},recent={},uv=c('PFCOUNT',p..'uv:'..scope),pv=0}
  local ts=tonumber(c('TIME')[1])
  local latest=''
  local geo,seen={},{}
  for i=1,#raw,2 do
   local key,value=raw[i],raw[i+1]
   local prefix,name=string.match(key,'^(%a+):(.+)$')
-  if prefix=='province' or prefix=='town' then
+  if prefix=='province' or prefix=='town' or prefix=='area' or prefix=='place' then
    if tonumber(value)>=3 then t[prefix][name]=tonumber(value) end
   elseif prefix=='access' or prefix=='exit' then t[prefix][name]=tonumber(value)
   elseif prefix=='heat' then t.heat[name]=tonumber(value)
@@ -307,6 +318,7 @@ if op=='hit' or op=='pixel' then
  end
  if k~='@' then return redis.error_reply('BADHIT') end
  local n=bump('@')
+ if ARGV[6]=='shell' then return out({count=n}) end
  return out({count=n,rows=c('HGETALL',p..'groups:@')})
 end
 if op=='report' or op=='live' then

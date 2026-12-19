@@ -44,7 +44,9 @@ redis-server --port 0 --dir "$HOME/counting-data" \
   --appendonly yes --appendfsync everysec --maxmemory-policy noeviction
 ```
 
-## 4. 初始化与验证
+## 4. 构建前端并验证
+
+部署或更新前在可信构建目录运行 `python3 scripts/prepare.py`，将生成的 src/php/ui/、src/php/classes.php 和同版 PHP 一起部署。PHP 运行账号只需读取源码。运行时不需要 Python 构建进程。
 
 仅全新空库执行一次 `php scripts/setup.php init`，自动创建随机 presence.key 和 Redis 就绪标记。已有实例请直接使用原数据目录、原密钥和原 Redis，**跳过 init**。不要把密钥复制到网站根目录。检查与站点使用相同的 PHP 版本和系统账号。
 
@@ -75,7 +77,19 @@ rmdir "$COUNTING_DATA/stage"
 
 每月更新时同样最后替换清单，待旧请求结束后再移除旧分片。数据经区间编码与位置去重，依据 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 使用。显示查询结果的页面请保留 [IP Geolocation by DB-IP](https://db-ip.com/) 链接。
 
-如需优化首页，在可信构建目录中运行 `python3 scripts/prepare.py`，已有 world.json 时改用 `python3 scripts/prepare.py "$COUNTING_DATA"`。将生成的 classes.php、layout.php 与同版源码一起部署，确保 PHP 进程不能改写源码目录。更新网络分类、模板或地图时重新构建。生成文件与离线数据库均不提交到仓库。
+## 前后端与缓存
+
+首页、图片报告和性能页面返回不含统计的 HTML。浏览器读取同源 JSON，分别使用 `GET /api/data/overview`、`GET /api/data/r/{标识}` 和 `GET /api/data/performance`。图片报告数据沿用 point、source、performance 参数与原有会话鉴权。统计接口只读，不会增加首页 PV。关闭 JavaScript 仍会记录首页请求。
+
+仅带哈希的 JS 和 CSS 缓存一年，公开地图缓存一天。首页文档、计数图片、报告、鉴权和 API 均不缓存。请勿在 CDN 上覆盖这些规则。应用记录实际到达 PHP 的请求，浏览器本地缓存命中不会产生额外请求。
+
+## 全球访问地图与我的 IP 质量
+
+安装城市索引和国家库后，首页和图片报告按国家或地区、一级行政区、城市逐层汇总。中国沿用原有省市地图。每个统计范围最多保留 1024 个海外行政区和城市计数字段，已有字段继续累加。每项满 3 次才展示。地区名称无法匹配边界时以列表为准。历史记录不会回填。
+
+在私有构建目录准备 [Natural Earth Admin 1](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/10m-admin-1-states-provinces/) 的 10m GeoJSON，命名为 regions.json，另备与世界地图相同的 100000.json。安装 Shapely 2 后用 Python 运行项目内的 scripts/map_regions.py，将生成的 regions.bin 和 regions-index.json 一起安装到 data_dir。地图按需加载，每次只读取选中的国家或地区。请核对所用地图的展示许可与边界。
+
+“我的 IP 质量”仅在点击后请求 /api/ip，默认遮挡连接地址，关闭时清空面板。判断基于现有 ASN、代理、VPN 与中继数据。缺失或过期的库会降低覆盖率。该工具不提供信誉评分、黑名单校验或测速。
 
 ## 第一个报告
 

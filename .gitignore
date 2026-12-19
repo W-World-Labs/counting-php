@@ -15,7 +15,8 @@ node_modules/
 /src/rust/target/
 __pycache__/
 
-/src/php/layout.php
 /src/php/classes.php
 /city-index.json
 *.csv.gz
+/src/php/ui/
+/regions-index.json

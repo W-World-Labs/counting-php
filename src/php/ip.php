@@ -2,9 +2,9 @@
 declare(strict_types=1);
 
 function readBlock($file, int $offset, int $length): string {
-    if (!$file || $length < 1 || fseek($file, $offset) !== 0) stop(503);
+    if (!$file || $length < 1 || fseek($file, $offset) !== 0) throw new RuntimeException('city index unavailable');
     $data = fread($file, $length);
-    if ($data === false || strlen($data) !== $length) stop(503);
+    if ($data === false || strlen($data) !== $length) throw new RuntimeException('city index unavailable');
     return $data;
 }
 
@@ -12,7 +12,7 @@ function readBlock($file, int $offset, int $length): string {
 function cityRange(string $dir, string $ip): array {
     $manifest = json_decode((string)@file_get_contents($dir.'/city-index.json'), true, 8, JSON_THROW_ON_ERROR);
     $prefix = $manifest['prefix'] ?? '';
-    if (!preg_match('/^city-[a-f0-9]{12}$/D', $prefix)) stop(503);
+    if (!preg_match('/^city-[a-f0-9]{12}$/D', $prefix)) throw new RuntimeException('city index unavailable');
     $raw = inet_pton($ip);
     $size = strlen($raw);
     $version = $size === 4 ? 4 : 6;
@@ -20,9 +20,9 @@ function cityRange(string $dir, string $ip): array {
     $base = $dir.'/'.$prefix;
     foreach ($manifest[$version] as $part => [$max, $bytes]) {
         if (strcmp($raw, hex2bin($max)) > 0) continue;
-        if (!is_int($part) || $bytes % $width !== 0) stop(503);
+        if (!is_int($part) || $bytes % $width !== 0) throw new RuntimeException('city index unavailable');
         $file = @fopen("$base-$version-$part.bin", 'rb');
-        if (!$file || fstat($file)['size'] !== $bytes) stop(503);
+        if (!$file || fstat($file)['size'] !== $bytes) throw new RuntimeException('city index unavailable');
         $lo = 0;
         $hi = intdiv($bytes, $width) - 1;
         while ($lo < $hi) {
@@ -35,7 +35,7 @@ function cityRange(string $dir, string $ip): array {
         $len = unpack('n', readBlock($dict, $offset, 2))[1];
         return json_decode(readBlock($dict, $offset+2, $len), true, 4, JSON_THROW_ON_ERROR);
     }
-    stop(503);
+    throw new RuntimeException('city index unavailable');
 }
 
 function ipQuery(string $dir): never {

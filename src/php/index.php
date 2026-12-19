@@ -191,18 +191,55 @@ if($path==='/error'){
  if($st!==202)stop($st);
  http_response_code(202);finish('{"accepted":true}');
 }
-if($path==='/atlas24.json'){
- $safePath=$path;$kind='atlas';header('Content-Type: application/json');
- $body=@file_get_contents($private.'/atlas.json')?:'{}';
- if(function_exists('gzencode')&&preg_match('/(?:^|,)\s*gzip\s*(?:,|$)/i',field('HTTP_ACCEPT_ENCODING'))){
-  $body=gzencode($body,1);header('Content-Encoding: gzip');
- }
- finish($body);
+require __DIR__.'/render.php';
+if (preg_match('~^/assets/((?:console|performance)-[a-f0-9]{16}\.(js|css))$~D', $path, $asset)) {
+    $safePath=$path;
+    $kind='asset';
+    $body=@file_get_contents(__DIR__.'/ui/'.$asset[1]);
+    if ($body===false) stop(404);
+    respond($body,$asset[2]==='css'?'text/css':'text/javascript',31536000);
 }
-$live=$_SERVER['REQUEST_METHOD']==='GET'&&($_SERVER['HTTP_X_COUNTING_PRESENCE']??'')==='1';
+if ($path==='/world.json') {
+    $safePath=$path;
+    $kind='atlas';
+    $body=@file_get_contents($private.'/world.json');
+    respond($body?:'{}','application/json',$body?86400:0);
+}
+if (preg_match('~^/regions/([A-Z]{2})\.json$~D', $path, $match)) {
+    $safePath = $path;
+    $kind = 'atlas';
+    header('Content-Type: application/json; charset=utf-8');
+    $index = json_decode(@file_get_contents($private.'/regions-index.json') ?: '{}', true);
+    if (!isset($index[$match[1]])) finish('[]');
+    [$offset, $length] = $index[$match[1]];
+    if ($offset < 0 || $length < 1 || $length > 1048576) stop(503);
+    $body = @file_get_contents($private.'/regions.bin', false, null, $offset, $length);
+    if ($body === false || strlen($body) !== $length) stop(503);
+    respond($body,'application/json',86400);
+}
+if ($path==='/atlas24.json') {
+    $safePath=$path;
+    $kind='atlas';
+    $body=@file_get_contents($private.'/atlas.json');
+    respond($body?:'{}','application/json',$body?86400:0);
+}
+$dataRequest=str_starts_with($path,'/api/data/');
+if ($dataRequest) {
+    $safePath='/api/data/[other]';
+    $kind='data';
+    if ($path==='/api/data/overview' || $path==='/api/data/performance') {
+        $technical=$path==='/api/data/performance';
+    } elseif (preg_match('~^/api/data/r/([A-Za-z0-9_-]{1,64})$~D',$path,$r)) {
+        $report=true;
+        $point=$_GET['point']??'';
+        $technical=($_GET['performance']??'')==='1';
+    } else stop(404);
+    $safePath=$path;
+}
+$live=!$dataRequest&&$_SERVER['REQUEST_METHOD']==='GET'&&($_SERVER['HTTP_X_COUNTING_PRESENCE']??'')==='1';
 $protected=false;
 $tag=$a[1]??$r[1]??null;
-if ($tag===null && !in_array($path,['/','/index.php','/performance'],true)) stop(404);
+if (!$dataRequest && $tag===null && !in_array($path,['/','/index.php','/performance'],true)) stop(404);
 const PIXEL="\x47\x49\x46\x38\x39\x61\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff\x21\xf9\x04\x01\x00\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b";
 function publicDomain(string $h):bool {
     return strlen($h)<=253 && preg_match('/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/D',$h)
@@ -234,9 +271,11 @@ if($tag!==null){
         if($_SERVER['REQUEST_METHOD']==='POST')accessPost($tag);
         if($live)$kind='presence';
         $out=store($live?'live':'report',$tag,$ref,grantId($tag),$point);
-        if(($out['error']??0)===401)locked($tag);
+        if(($out['error']??0)===401&&!$dataRequest)locked($tag);
         if(isset($out['error']))stop($out['error']);
         if($live){header('Content-Type: application/json');finish(json_encode($out));}
+        if (!$dataRequest) shellPage($technical);
+        $kind='data';
         extract($out,EXTR_OVERWRITE);
         if($protected)header('X-Robots-Tag: noindex, nofollow');
     }
@@ -250,13 +289,18 @@ if($tag!==null){
     }
 }
 if($tag===null){
-if($technical){
-    $kind='performance';$count=store('read');$rows=[];tick('redis');
+if($dataRequest){
+    if ($technical) { $count=store('read'); $rows=[]; }
+    else { $snapshot=store('snapshot'); $count=$snapshot['count']; $rows=$snapshot['rows']; }
+    tick('redis');
+}elseif($technical){
+    $kind='performance';shellPage(true);
 }elseif($live){
     $kind='presence';
     header('Content-Type: application/json');
     finish(json_encode(store('pulse',memberId('@'))));
 }
+if(!$dataRequest){
 $read = isset($_GET['read']) || $_SERVER['REQUEST_METHOD']==='HEAD';
 $view=isset($_GET['view']);
 $kind=$technical?'performance':($read?'read':'page');
@@ -267,6 +311,7 @@ if ($read&&!$technical) {
     $count??=0;
     header('Content-Type: application/json');
     finish(json_encode(['runtime'=>'PHP','database'=>'Redis','count'=>$count]));
+}
 }
  }else{
     $view=false;
@@ -387,7 +432,7 @@ function origin(string $host):string {
     }
     return '其他外链';
 }
-if(!$report&&!$technical){
+if(!$dataRequest&&!$report&&!$technical){
 $now=microtime(true);
 $ip=field('REMOTE_ADDR',45);
 $country=geo($ip);
@@ -413,7 +458,22 @@ $proto=field('SERVER_PROTOCOL',16);
 $medium=is_string($_GET['utm_medium']??null)?strtolower($_GET['utm_medium']):'';
 $channel=match($medium){'cpc','ppc','paid','display','paid_social'=>'付费推广','email','newsletter'=>'邮件','social','social_media'=>'社交','organic'=>'自然搜索','referral'=>'推荐链接',default=>'未标记'};
 $site=field('HTTP_SEC_FETCH_SITE',32);
-tick('classify');$link=connection($asn,$ip,$traffic);tick('link');$link['locality']=cityLookup($ip);tick('city');
+tick('classify');$link=connection($asn,$ip,$traffic);tick('link');
+$link['locality']='';
+if (in_array($country, ['CN','TW','HK','MO'], true)) {
+    $link['locality']=cityLookup($ip);
+} elseif (is_file($private.'/city-index.json') && $country !== 'ZZ') {
+    require_once __DIR__.'/ip.php';
+    try {
+        [, $cc, $area, $city] = cityRange($private, $ip);
+        if ($country === $cc && ($area !== '' || $city !== '') && !str_contains($area.$city, '|')) {
+            $link['locality']=$cc.'|'.($area ?: '—').'|'.$city;
+        }
+    } catch (Throwable $e) {
+        // Optional enrichment must never prevent a visit from reaching the ledger.
+    }
+}
+tick('city');
 $dim=$link+['asn'=>$asn,'traffic'=>$traffic,'country'=>$country,'browser'=>$browser,'device'=>$device,'os'=>$os,'language'=>$language,'source'=>$source,'channel'=>$channel,
 'client'=>$bot?'疑似自动化':($ua===''?'未知':'普通客户端'),
 'network'=>str_contains($ip,':')?'IPv6':'IPv4',
@@ -430,9 +490,9 @@ $dim['hour']=gmdate('H',(int)$now);
 $dim['weekday']=gmdate('N',(int)$now);
 $dims=json_encode($dim,JSON_INVALID_UTF8_SUBSTITUTE|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
 if($picture){$pendingPixel=$dims;finish(PIXEL);}
-$out=store('hit','@',$ref,$dims,memberId('@'));
+$out=store('hit','@',$ref,$dims,memberId('@'),'shell');
 tick('redis');
-$count=$out['count'];$rows=$out['rows'];
+shellPage(false);
 }
 $stats=[];$rare=[];$cut=gmdate('Y-m-d',time()-518400);
 for($i=0;$i<count($rows);$i+=2){
@@ -454,11 +514,4 @@ tick('profile');
 $stack='A';
 $cityMeta=cityFile()[1];$telemetry=$telemetry??null;$feed=feeds()[1];$data=json_encode(compact('cityMeta','telemetry','feed','technical','points','rates','point','projectCount','overflow','stack','count','stats','profiles','bench','tag','ref','refs','allCount','untagged','low','protected'),JSON_HEX_TAG|JSON_INVALID_UTF8_SUBSTITUTE|JSON_UNESCAPED_UNICODE);
 if($technical&&!$report)$data=str_replace('"profiles":[]','"profiles":'.$homeProfile,$data);
-require __DIR__.'/render.php';
-$template = file_get_contents(__DIR__.'/../web'.($technical?'/performance.html':'/console.html'));
-$world = $technical ? '{}' : (@file_get_contents($private.'/world.json') ?: '{}');
-$gzip = function_exists('gzencode') && preg_match('/(?:^|,)\s*gzip\s*(?:,|$)/i',field('HTTP_ACCEPT_ENCODING'));
-header('Content-Type: text/html; charset=utf-8');
-header('Vary: Accept-Encoding');
-if ($gzip) header('Content-Encoding: gzip');
-finish(renderPage($template, $world, $nonce, $data, (bool)$gzip, !$technical && !$report));
+respond($data,'application/json');

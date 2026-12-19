@@ -354,8 +354,16 @@ header .brand{font-size:16px}
 @media(max-width:680px){#nav #reload{margin-left:0}
 #runtime{display:none}
 #actions:empty{display:none}}
+#qualityBody strong{color:#ff9185;font-size:17px}
+#qualityBody dl{display:grid;grid-template-columns:auto 1fr;gap:12px;border-block:1px solid #39393b;padding:16px 0}
+#qualityBody dt{color:#aaa}#qualityBody dd{margin:0;text-align:right;overflow-wrap:anywhere}
+.ipLine{display:flex;align-items:center;gap:10px;justify-content:space-between;margin-top:16px}
+.ipLine code{overflow-wrap:anywhere}#revealIP{flex:none}
+#localList span{padding:7px;border:1px solid #333}#earth path{cursor:pointer}
+#areaSelect,#regionSelect{max-width:min(210px,100%);min-width:0}
 </style>
 <header><a class="brand" href="/" aria-label="Counting 首页"><svg viewBox="0 0 34 32" aria-hidden="true"><path d="M3 23 8 11M11 28 21 4M20 25 28 7M29 22l3-7" fill="none" stroke="#ff594f" stroke-width="4.5"/></svg>Counting</a><a id="toData" href="/">访问分析</a><a id="toPerf" href="/performance">性能监控</a><span class="push"></span><span id="runtime"></span><small id="clock"></small><button id="guideBtn">接入<span>指南</span></button></header>
+<dialog id="quality" aria-labelledby="qualityTitle"><small class="kicker">COUNTING / IP</small><h2 id="qualityTitle">我的 IP 质量</h2><div id="qualityBody" role="status"></div><form method="dialog" class="row"><button>关闭</button></form></dialog>
 <dialog id="guide" aria-labelledby="gt"><small class="kicker">COUNTING / QUICKSTART</small><h2 id="gt">接入指南</h2>
 <h3>01　先创建报告</h3><p>在首页选择创建报告，保存标识。推荐设置密码，尤其是需要上报错误的项目。已使用的标识无法更改可见性。</p>
 <h3>02　嵌入透明图片</h3><p>从报告复制 HTML 或 Markdown。每次成功加载图片计一次访问，图片代理和缓存可能影响计数。下方是当前域名的示例路径。</p><code id="examplePixel"></code>
@@ -761,6 +769,97 @@ function telemetryView(){
  $('revoke').onclick=()=>change('revoke')
 }
 
+let selectedCC='',selectedArea='',boundaries=null,requestNo=0
+const areaKey=s=>s.normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/\b(province|state|region|oblast|prefecture|county|of)\b/g,'').replace(/[^\p{L}\p{N}]/gu,'')
+async function openRegion(cc){
+ const seq=++requestNo
+ selectedCC=cc;selectedArea='';boundaries=null
+ zoomed=false
+ $('earth').classList.remove('focusChina')
+ for(const id of ['allZoom','cnZoom'])$(id).setAttribute('aria-pressed','false')
+ $('mapWrap').hidden=true;$('drill').hidden=false
+ $('drill').textContent='正在加载 '+region(cc)+' …'
+ $('mapRead').textContent=region(cc)
+ try{
+  const r=await fetch('/regions/'+cc+'.json')
+  if(!r.ok)throw Error()
+  const payload=await r.json()
+  if(seq!==requestNo)return
+  boundaries=payload
+ }catch{if(seq!==requestNo)return;boundaries=[]}
+ paintRegion()
+}
+function paintRegion(){
+ const cc=selectedCC,t=data20||{},[box,shapes=[]]=boundaries
+ const counts=new Map(Object.entries(t.area||{}).filter(([k])=>k.startsWith(cc+'|')).map(([k,v])=>[k.slice(3),v]))
+ const names=new Map([...counts.keys()].map(k=>[areaKey(k),k]))
+ const prefix=cc+'|'+selectedArea+'|'
+ const cities=Object.entries(t.place||{}).filter(([k])=>k.startsWith(prefix)).map(([k,v])=>[k.slice(prefix.length),v]).sort(byVolume)
+ const max=Math.max(1,...counts.values())
+ const areas=new Set(counts.keys())
+ const art=shapes.map(([name,aliases,d])=>{
+  const k=aliases.flatMap(a=>a.split('|')).map(a=>names.get(areaKey(a))).find(Boolean)||name
+  areas.add(k)
+  const v=counts.get(k),color=v?'rgb('+Math.round(107+148*Math.sqrt(v/max))+' 61 56)':'#34343b'
+  return '<path fill-rule="evenodd" data-area="'+esc(k)+'" d="'+esc(d)+'" fill="'+color+'" '+(selectedArea===k?'style="stroke:#fff;stroke-width:2"':'')+'/>'
+ }).join('')
+ const options=[...areas].sort((a,b)=>a.localeCompare(b)).map(k=>'<option value="'+esc(k)+'" '+(selectedArea===k?'selected':'')+'>'+esc(k)+'</option>').join('')
+ const row=([k,v])=>'<button data-area="'+esc(k)+'">'+esc(k)+'　'+num(v)+'</button>'
+ const list=selectedArea?cities.map(([k,v])=>'<span>'+esc(k)+'　<b>'+num(v)+'</b></span>').join(''):[...counts].sort(byVolume).map(row).join('')
+ $('drill').innerHTML='<div class="row"><button id="regionRoot">'+esc(region(cc))+'</button><select id="areaSelect" aria-label="选择行政区"><option value="">全部行政区</option>'+options+'</select><b id="localRead"></b></div>'+
+ (box?'<svg id="cnAtlas" aria-label="地区访问量" viewBox="'+esc(box.join(' '))+'">'+art+'</svg>':note('暂无矢量边界，可通过下方统计查看。'))+
+ '<div id="localList">'+(list||'暂无满 3 次的'+(selectedArea?'城市':'地区'))+'</div>'+
+ note('按网络出口估算 · 地区和城市各满 3 次显示 · 仅含启用细分后的访问。边界名称不匹配时请查看列表。')
+ const describe=k=>{$('localRead').textContent=k+' · '+(counts.has(k)?num(counts.get(k))+' PV':'暂无可展示数据')}
+ const choose=k=>{selectedArea=k;paintRegion();$('areaSelect').focus({preventScroll:true})}
+ $('regionRoot').onclick=()=>choose('')
+ $('areaSelect').onchange=e=>choose(e.target.value)
+ for(const el of $('drill').querySelectorAll('[data-area]')){
+  el.onpointerenter=el.onfocus=()=>describe(el.dataset.area)
+  el.onclick=()=>choose(el.dataset.area)
+ }
+ if(selectedArea)describe(selectedArea)
+ else $('localRead').textContent='选择行政区查看城市'
+ $('mapRead').textContent=region(cc)+(selectedArea?' / '+selectedArea:'')+' · '+(t.countries?.[cc]?num(t.countries[cc])+' PV（全境）':'暂无可展示数据')
+}
+function setupQuality(){
+ const modal=$('quality'),body=$('qualityBody')
+ let controller
+ modal.onclose=()=>{controller?.abort();body.replaceChildren()}
+ window.addEventListener('pagehide',()=>modal.close())
+ $('myIP').onclick=async()=>{
+  modal.showModal()
+  body.textContent='正在检测当前网络出口…'
+  controller=new AbortController()
+  const {signal}=controller
+  try{
+   const response=await fetch('/api/ip',{cache:'no-store',signal})
+   if(signal.aborted)return
+   if(!response.ok){body.textContent=response.status===429?'查询过于频繁，请稍后再试。':'暂时无法分析当前网络。';return}
+   const x=await response.json()
+   if(signal.aborted||!modal.open)return
+   const v6=x.ip.includes(':'),masked=v6?x.ip.split(':').slice(0,2).join(':')+':…':x.ip.split('.').slice(0,2).join('.')+'.*.*'
+   const {access,exit}=x.network
+   const accessName={home:'疑似住宅宽带',mobile:'疑似移动网络',mixed:'混合运营商',dc:'机房或云服务'}[access]||'无法判断'
+   const hint={vpnRange:'命中 VPN 网段',proxyIP:'命中公开代理出口',relay:'命中隐私中继',vpn:'ASN 关联 VPN 服务商',proxy:'ASN 关联代理服务商'}[exit]
+   const now=Date.now()/1000
+   const fresh=feed?.updated>now-21600&&feed?.apple>now-604800
+   const title=hint||(fresh?'未命中已知代理线索':'可用线索有限')
+   const fields=[['出口归属',[region(x.country),x.region,x.city].filter(Boolean).join(' / ')],['运营网络',x.asn||'未知'],['接入估算',accessName],['地址协议',v6?'IPv6':'IPv4'],['出口库',fresh?'在有效期内':'部分缺失或过期']]
+   body.innerHTML='<strong>'+esc(title)+'</strong><div class="ipLine"><code id="myAddress"></code><button id="revealIP">显示 IP</button></div><dl>'+fields.map(([k,v])=>'<dt>'+k+'</dt><dd>'+esc(v)+'</dd>').join('')+'</dl>'+
+    note((hint?'共享出口可能影响网站验证，命中不代表存在滥用。':'未命中不能证明 IP 信誉良好。')+'仅分析本次连接，不检测带宽、延迟或黑名单。')+
+    '<small>IP Geolocation by <a href="https://db-ip.com/">DB-IP</a></small>'
+   let reveal=false
+   $('myAddress').textContent=masked
+   $('revealIP').onclick=()=>{
+    reveal=!reveal
+    $('myAddress').textContent=reveal?x.ip:masked
+    $('revealIP').textContent=reveal?'隐藏 IP':'显示 IP'
+   }
+  }catch{if(!signal.aborted)body.textContent='连接失败，请稍后重试。'}
+ }
+}
+
 function drawAreas(t){
  const countries=Object.entries(t.countries).sort(byVolume),max=countries[0]?.[1]||1
  const combined=['CN','TW','HK','MO'].reduce((n,k)=>n+(t.countries[k]||0),0)
@@ -771,11 +870,13 @@ function drawAreas(t){
   const cc=land.dataset.cc,v=cc==='CN'?combined:t.countries[cc]
   land.style.fill=v?'rgb('+Math.round(115+140*Math.sqrt(v/Math.max(max,combined)))+' 61 56)':''
   land.classList.toggle('recent',cc==='CN'?fresh:!!t.recent[cc])
-  land.onpointerenter=land.onclick=cc==='CN'?allChina:()=>describe(cc)
+  land.onpointerenter=cc==='CN'?allChina:()=>describe(cc)
  }
  $('countries').innerHTML=countries.map(([cc,v])=>'<button data-cc="'+esc(cc)+'"><span><em>'+(t.recent[cc]?'●':'·')+'</em>'+esc(region(cc))+'</span><b>'+num(v)+'</b></button>').join('')||empty('同一地区达到 3 次后显示')
- for(const el of $('countries').children)if(el.dataset.cc)el.onfocus=el.onpointerenter=el.onclick=()=>describe(el.dataset.cc)
+ for(const el of $('countries').children)if(el.dataset.cc)el.onfocus=el.onpointerenter=()=>describe(el.dataset.cc)
  const zoom=on=>{
+  selectedCC='';boundaries=null;requestNo++
+  if($('regionSelect'))$('regionSelect').value=''
   china(on)
   $('earth').setAttribute('viewBox',on?'751 88 205 169':'0 0 1080 435')
   $('earth').classList.toggle('focusChina',on)
@@ -783,6 +884,18 @@ function drawAreas(t){
   if(on)allChina();else $('mapRead').textContent='中国含台湾、香港、澳门 · 亮边表示近 60 秒有访问'
  }
  $('cnZoom').onclick=()=>zoom(true);$('allZoom').onclick=()=>zoom(false)
+ const pick=cc=>{
+  if(['CN','TW','HK','MO'].includes(cc))return zoom(true)
+  if(stack!=='A'||!/^[A-Z]{2}$/.test(cc)||cc==='ZZ')return describe(cc)
+  $('regionSelect').value=cc
+  openRegion(cc)
+ }
+ for(const el of document.querySelectorAll('#earth [data-cc],#countries [data-cc]'))el.onclick=()=>pick(el.dataset.cc)
+ if($('regionSelect'))$('regionSelect').onchange=e=>e.target.value?pick(e.target.value):zoom(false)
+ if(selectedCC){
+  if(boundaries&&!$('drill').contains(document.activeElement)&&!$('drill').matches(':hover'))paintRegion()
+  return
+ }
  if($('earth').classList.contains('focusChina')){allChina();if(atlas)paintChina()}
  else $('mapRead').textContent=countries.length+' 个可展示地区 · 红色越亮访问越多 · 亮边表示近 60 秒有访问'
 }
@@ -898,6 +1011,11 @@ function startAnalysis(){
   const age=Date.now()/1000-feed.updated
   $('feedInfo').textContent='最近载入 '+new Date(feed.updated*1000).toISOString().slice(0,16).replace('T',' ')+' UTC · '+num(feed.vpn4+feed.vpn6)+' 个 VPN 段 · '+num(feed.proxy)+' 个代理出口'+(age>604800?' · 网段已过期':age>21600?' · 代理出口已过期':'')
  }else $('feedInfo').textContent='暂无 IP 段库，使用 ASN 和代取标识'
+ if(stack==='A'){
+  const choices=Object.keys(world).filter(k=>/^[A-Z]{2}$/.test(k)&&k!=='CN').sort((a,b)=>region(a).localeCompare(region(b),'zh-CN'))
+  $('cnZoom').insertAdjacentHTML('afterend','<select id="regionSelect" aria-label="选择国家或地区"><option value="">选择国家或地区</option>'+choices.map(k=>'<option value="'+k+'">'+esc(region(k))+'</option>').join('')+'</select><button id="myIP">我的 IP 质量</button>')
+  setupQuality()
+ }
  if(!Object.keys(world).length){
   $('mapWrap').innerHTML=empty('此实例尚未安装矢量地图。可在数据目录配置 world.json 和 atlas.json。')
   for(const id of ['cnZoom','allZoom'])$(id).disabled=true

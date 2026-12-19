@@ -17,6 +17,8 @@ with tempfile.TemporaryDirectory(dir='/tmp') as tmp, ExitStack() as stack:
         shutil.copytree(root / folder, app / folder)
     (app / 'scripts').mkdir()
     shutil.copy(root / 'scripts/setup.php', app / 'scripts')
+    shutil.copy(root / 'scripts/prepare.py', app / 'scripts')
+    subprocess.run(['python3', app / 'scripts/prepare.py'], check=True)
     data = base / 'private'
     data.mkdir(mode=0o700)
     sock = base / 'custom.sock'
@@ -39,7 +41,7 @@ with tempfile.TemporaryDirectory(dir='/tmp') as tmp, ExitStack() as stack:
         port = listener.getsockname()[1]
     origin = 'https://stats.example.org'
     # Simulate the HTTPS flag supplied by the web server in the isolated CLI fixture.
-    (app / 'router.php').write_text("<?php $_SERVER['HTTPS']='on'; require __DIR__.'/public/index.php';")
+    (app / 'router.php').write_text("<?php $_SERVER['HTTPS']='on'; $_SERVER['REMOTE_ADDR']='8.8.8.8'; require __DIR__.'/public/index.php';")
     start('php', '-S', f'127.0.0.1:{port}', '-t', 'public', 'router.php')
     setup('check', False)
     for _ in range(100):
@@ -66,9 +68,9 @@ with tempfile.TemporaryDirectory(dir='/tmp') as tmp, ExitStack() as stack:
     from probe import verify
     verify(port, origin)
     import gzip, hashlib, json
-    def get(path, status):
+    def get(path, status, presence=False):
         conn = HTTPConnection('127.0.0.1', port, timeout=5)
-        conn.request('GET', path, headers={'Host': 'stats.example.org', 'Accept-Encoding': 'gzip'})
+        conn.request('GET', path, headers={'Host': 'stats.example.org', 'Accept-Encoding': 'gzip', 'X-Counting-Presence': '1' if presence else '0'})
         r = conn.getresponse()
         body = r.read()
         conn.close()
@@ -85,6 +87,16 @@ with tempfile.TemporaryDirectory(dir='/tmp') as tmp, ExitStack() as stack:
                     hashlib.sha1(csv).hexdigest(), index], check=True)
     for item in index.iterdir():
         item.rename(data / item.name)
+    (data / 'country4.bin').write_bytes(bytes.fromhex('ffffffff') + b'US')
+    for number in range(1,4):
+        get('/a/region-test.jpg', 200)
+        stats = json.loads(get('/r/region-test', 200, True))['insights']
+        if number < 3:
+            assert not stats['area'] and not stats['place']
+        else:
+            assert stats['area'] == {'US|East':3} and stats['place'] == {'US|East|B':3}
+    get('/regions/US.json', 200)
+    get('/regions/not-a-country.json', 404)
     for ip, city in [('7.255.255.255','A'), ('8.0.0.0','B'), ('2606:4700:4700::1111','C')]:
         assert json.loads(get('/api/ip?ip=' + ip, 200))['city'] == city
     for bad in ['a=1','ip=127.0.0.1','ip=::1','ip=::ffff:8.8.8.8','ip[]=8.8.8.8','ip=1&ip=8.8.8.8']:
@@ -104,5 +116,15 @@ with tempfile.TemporaryDirectory(dir='/tmp') as tmp, ExitStack() as stack:
     else:
         raise AssertionError('missing IP rate limit')
     first, second = get('/', 200), get('/', 200)
-    assert b'__NONCE__' not in first and b'profiles,bench}=' in first and first != second
+    assert b'__NONCE__' not in first and b'/assets/' in first and b'profiles,bench}=' not in first and first != second
+    import re
+    for asset in re.findall(rb'(/assets/[a-z0-9.-]+)', first):
+        assert len(get(asset.decode(), 200))>1000
+    before = json.loads(get('/api/data/overview', 200))['count']
+    get('/', 200)
+    assert json.loads(get('/api/data/overview', 200))['count'] == before+1
+    assert json.loads(get('/api/data/overview', 200))['count'] == before+1
+    assert json.loads(get('/api/data/performance', 200))['technical']
+    get('/api/data/r/test', 401)
+    assert json.loads(get('/api/data/r/region-test', 200))['count']==3
     print('PHP checks passed')
