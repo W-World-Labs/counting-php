@@ -127,4 +127,34 @@ with tempfile.TemporaryDirectory(dir='/tmp') as tmp, ExitStack() as stack:
     assert json.loads(get('/api/data/performance', 200))['technical']
     get('/api/data/r/test', 401)
     assert json.loads(get('/api/data/r/region-test', 200))['count']==3
+    def session():
+        conn = HTTPConnection('127.0.0.1', port, timeout=5)
+        conn.request('GET','/',headers={'Host':'stats.example.org'})
+        r = conn.getresponse()
+        r.read()
+        conn.close()
+        cookie = r.headers['Set-Cookie']
+        assert 'HttpOnly' in cookie and 'SameSite=Strict' in cookie and 'secure' in cookie.lower()
+        return cookie.split(';')[0]
+    def pulse(cookie, tab, action='pulse', expected=200, source=origin):
+        conn = HTTPConnection('127.0.0.1', port, timeout=5)
+        conn.request('POST','/api/presence',headers={'Host':'stats.example.org',
+            'Cookie':cookie, 'Origin':source, 'X-Counting-Tab':tab*32, 'X-Counting-Presence':action})
+        r = conn.getresponse()
+        raw = r.read()
+        conn.close()
+        assert r.status == expected and len(r.headers['X-Counting-Id'])==32, (r.status,expected)
+        if expected==200:
+            return json.loads(raw)['online']
+    a,b = session(),session()
+    pulse(a,'a',expected=403,source='https://example.com')
+    pulse(a,'x',expected=400)
+    assert pulse(a,'a')==pulse(a,'b')==1
+    assert pulse(b,'c')==2
+    pulse(a,'a','leave',204)
+    assert pulse(b,'c')==2
+    pulse(a,'b','leave',204)
+    assert pulse(a,'b')==pulse(b,'c')==1
+    pulse(b,'c','leave',204)
+    assert json.loads(get('/',200,True))['online']==0
     print('PHP checks passed')

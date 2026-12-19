@@ -118,7 +118,7 @@ $point=$picture?($a[2]??''):($report?($_GET['point']??''):'');
 $technical=$path==='/performance'||($report&&($_GET['performance']??'')==='1');
 $points=[];$rates=[];$projectCount=0;$overflow=0;
 $safePath=($picture||$report||in_array($path,['/','/index.php','/performance'],true))?$path:'/[other]';
-if ($path!=='/error' && !in_array($_SERVER['REQUEST_METHOD'],['GET','HEAD'],true) && !($report && $_SERVER['REQUEST_METHOD']==='POST'))stop(405);
+if ($path!=='/error' && $path!=='/api/presence' && !in_array($_SERVER['REQUEST_METHOD'],['GET','HEAD'],true) && !($report && $_SERVER['REQUEST_METHOD']==='POST'))stop(405);
 if(($_SERVER['HTTP_HOST']??'')!==substr($origin,8))stop(400);
 if(empty($_SERVER['HTTPS'])||$_SERVER['HTTPS']==='off')stop(403);
 // Error samples are filtered before Redis receives them. A failed substitution discards the message.
@@ -153,6 +153,35 @@ function clean25($msg,$stack){
  return ['message'=>$msg,'stack'=>implode("\n",$frames)];
 }
 
+// The browser session is independent from report grants and the UV estimator.
+function liveSession(bool $issue=false): string {
+    $cookie='__Host-Counting-Live';
+    $value=$_COOKIE[$cookie]??'';
+    $key=COUNTING_PRESENCE_KEY;
+    if (is_string($value) && preg_match('/^([a-f0-9]{32})[.]([a-f0-9]{64})$/D',$value,$m)
+        && hash_equals(hash_hmac('sha256','live:'.$m[1],$key),$m[2])) {
+        return substr(hash_hmac('sha256','member:'.$m[1],$key),0,32);
+    }
+    if ($issue) {
+        $id=bin2hex(random_bytes(16));
+        setcookie($cookie,$id.'.'.hash_hmac('sha256','live:'.$id,$key),
+            ['path'=>'/','secure'=>true,'httponly'=>true,'samesite'=>'Strict']);
+    }
+    return memberId('@');
+}
+if ($path==='/api/presence') {
+    $kind='presence';
+    $safePath=$path;
+    if ($_SERVER['REQUEST_METHOD']!=='POST') stop(405);
+    if (($_SERVER['HTTP_ORIGIN']??'')!==COUNTING_ORIGIN) stop(403);
+    $tab=$_SERVER['HTTP_X_COUNTING_TAB']??'';
+    $action=$_SERVER['HTTP_X_COUNTING_PRESENCE']??'';
+    if (!preg_match('/^[0-9a-f]{32}$/D',$tab) || !in_array($action,['pulse','leave'],true)) stop(400);
+    $reply=store('visible',liveSession(),$tab,$action);
+    if ($action==='leave') {http_response_code(204);finish('');}
+    header('Content-Type: application/json');
+    finish(json_encode($reply,JSON_THROW_ON_ERROR));
+}
 if ($path === '/api/ip') {
     $safePath = '/api/ip';
     $kind = 'ip';
@@ -192,7 +221,7 @@ if($path==='/error'){
  http_response_code(202);finish('{"accepted":true}');
 }
 require __DIR__.'/render.php';
-if (preg_match('~^/assets/((?:console|performance)-[a-f0-9]{16}\.(js|css))$~D', $path, $asset)) {
+if (preg_match('~^/assets/((?:console|performance|locale)-[a-f0-9]{16}\.(js|css))$~D', $path, $asset)) {
     $safePath=$path;
     $kind='asset';
     $body=@file_get_contents(__DIR__.'/ui/'.$asset[1]);
@@ -274,7 +303,7 @@ if($tag!==null){
         if(($out['error']??0)===401&&!$dataRequest)locked($tag);
         if(isset($out['error']))stop($out['error']);
         if($live){header('Content-Type: application/json');finish(json_encode($out));}
-        if (!$dataRequest) shellPage($technical);
+        if (!$dataRequest) shellPage($technical,(bool)($out['protected']??false));
         $kind='data';
         extract($out,EXTR_OVERWRITE);
         if($protected)header('X-Robots-Tag: noindex, nofollow');
@@ -298,7 +327,7 @@ if($dataRequest){
 }elseif($live){
     $kind='presence';
     header('Content-Type: application/json');
-    finish(json_encode(store('pulse',memberId('@'))));
+    finish(json_encode(store('pulse','')));
 }
 if(!$dataRequest){
 $read = isset($_GET['read']) || $_SERVER['REQUEST_METHOD']==='HEAD';
@@ -492,6 +521,7 @@ $dims=json_encode($dim,JSON_INVALID_UTF8_SUBSTITUTE|JSON_UNESCAPED_UNICODE|JSON_
 if($picture){$pendingPixel=$dims;finish(PIXEL);}
 $out=store('hit','@',$ref,$dims,memberId('@'),'shell');
 tick('redis');
+liveSession(true);
 shellPage(false);
 }
 $stats=[];$rare=[];$cut=gmdate('Y-m-d',time()-518400);

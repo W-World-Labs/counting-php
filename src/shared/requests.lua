@@ -252,10 +252,34 @@ local function online(scope,member,readback)
  end
  if n>0 then
   remember(minute,n)
-  remember(minute+1,c('ZCOUNT',key,'('..(minute*60000),'+inf'))
+  if scope~='@' then remember(minute+1,c('ZCOUNT',key,'('..(minute*60000),'+inf')) end
  end
  if not readback then return end
  return out({online=n,peak=peak,peakAt=tonumber(stamp),now=now,since=tonumber(start),insights=metrics(scope),minutes=c('HVALS',history)})
+end
+if op=='visible' then
+ local t=c('TIME')
+ local now=t[1]*1000+math.floor(t[2]/1000)
+ local tabs=p..'tabs:'..k
+ -- Positive scores are visible tabs. Negative scores prevent a late pulse
+ -- from resurrecting a closed tab. Every visible interval gets a fresh ID.
+ c('ZREMRANGEBYSCORE',tabs,0,now-36000)
+ c('ZREMRANGEBYSCORE',tabs,36000-now,-1)
+ local old=tonumber(c('ZSCORE',tabs,a))
+ if old or c('ZCARD',tabs)<64 then
+  if b=='leave' then c('ZADD',tabs,-now,a)
+  elseif not old or old>0 then c('ZADD',tabs,now,a) end
+ end
+ c('EXPIRE',tabs,37)
+ local last=tonumber(c('ZREVRANGE',tabs,0,0,'WITHSCORES')[2])
+ local key=p..'live:@'
+ if last and last>0 then
+  -- Other clients use a 60 s window. Align this member's deadline to 36 s.
+  c('ZADD',key,last-24000,k)
+  c('EXPIRE',key,61)
+ else c('ZREM',key,k) end
+ if b=='leave' then return '1' end
+ return online('@','',true)
 end
 if op=='pulse' then return online('@',k,true) end
 if op=='hit' or op=='pixel' then

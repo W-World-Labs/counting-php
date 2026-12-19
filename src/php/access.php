@@ -20,6 +20,7 @@ function locked(string $tag,int $status=401,string $message='这是私密报告�
     header('X-Robots-Tag: noindex, nofollow');
     $form=in_array($status,[401,429],true)?
         '<form method="post"><input type="hidden" name="action" value="unlock"><input aria-label="报告密码" type="password" name="password" required autocomplete="current-password" autofocus placeholder="报告密码"><button>解锁报告 →</button></form>':'';
+    $locale=str_replace('__NONCE__',$GLOBALS['nonce'],(string)@file_get_contents(__DIR__.'/ui/locale.html'));
     finish('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Counting · 访问权限</title><style>
 *{box-sizing:border-box}body{margin:0;display:grid;place-items:center;min-height:100dvh;padding:22px;background:#090a0c;color:#f4f4f5;font:14px/1.65 system-ui,sans-serif;color-scheme:dark}
 main{width:min(100%,410px);min-width:0;border:1px solid #2a2b2e;border-radius:12px;padding:clamp(20px,5vw,34px);background:#111214}
@@ -28,7 +29,7 @@ h2{overflow-wrap:anywhere;font-weight:580;margin:23px 0 6px}p,a{color:#bcbcc4}p{
 button,input{width:100%;border-radius:7px;padding:11px 13px;font:inherit;background:#090a0c;border:1px solid #3a3b3e;color:white}
 button{font-weight:650;color:#160806;background:#ff5a50;border-color:#ff796e;margin:12px 0 24px;cursor:pointer}button:hover{background:#ff7970}
 :focus-visible{outline:2px solid #ff796e;outline-offset:3px}
-</style><main><small><svg width="30" height="28" viewBox="0 0 34 32" aria-hidden="true"><path d="M3 23 8 11M11 28 21 4M20 25 28 7M29 22l3-7" stroke="#ff594f" stroke-width="4.5"/></svg>Counting</small><h2>'.$tag.'</h2><p>'.$message.'</p>'.$form.'<a href="/">← 返回首页</a></main></html>');
+</style><main><small><svg width="30" height="28" viewBox="0 0 34 32" aria-hidden="true"><path d="M3 23 8 11M11 28 21 4M20 25 28 7M29 22l3-7" stroke="#ff594f" stroke-width="4.5"/></svg>Counting</small><h2>'.$tag.'</h2><p>'.$message.'</p>'.$form.'<a href="/">← 返回首页</a>'.$locale.'</main></html>');
 }
 function limitPosts(string $action,string $tag):void {
     $now=time();
