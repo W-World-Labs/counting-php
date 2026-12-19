@@ -58,6 +58,25 @@ php scripts/setup.php check
 
 确认 php、redis-server 和 Python 3 在 PATH 中，然后执行 `python3 test/php.py`。测试使用临时 Redis 和 PHP CLI 模拟 HTTPS 标记，正式站点仍需配置有效证书。
 
+## 可选的 IP 查询 API
+
+`GET /api/ip` 查询服务器看到的连接地址，`GET /api/ip?ip=8.8.8.8` 查询一个公网 IPv4 或 IPv6。只接受数字地址，不解析域名。响应包含 ip、continent、country、region、city、asn、network、approximate 和来源。地理位置为估计值，ASN 和网络类型需要相应离线数据。反向代理后请在服务器层仅信任已验证的代理地址，否则默认地址和限流桶可能由多个用户共享。
+
+每个自然分钟每个来源最多 60 次，全站最多 1200 次。无效输入返回 400，超限返回 429 和 Retry-After，索引缺失或不可读返回 503。请求日志记录连接方信息与路径，应用不保存查询串。上游代理和 Web 服务器可能另存完整 URL，请按需关闭查询串日志。
+
+从 [DB-IP City Lite](https://db-ip.com/db/download/ip-to-city-lite) 下载当月 CSV gzip 并核对发布方给出的解压后 SHA-1。设置 COUNTING_DATA 为 config.php 中的 data_dir，在私有目录内构建新索引。首次安装执行以下命令。
+
+```sh
+python3 scripts/build_city.py "$ARCHIVE" "$CSV_SHA1" "$COUNTING_DATA/stage"
+mv "$COUNTING_DATA"/stage/*.bin "$COUNTING_DATA/"
+mv "$COUNTING_DATA/stage/city-index.json" "$COUNTING_DATA/"
+rmdir "$COUNTING_DATA/stage"
+```
+
+每月更新时同样最后替换清单，待旧请求结束后再移除旧分片。数据经区间编码与位置去重，依据 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 使用。显示查询结果的页面请保留 [IP Geolocation by DB-IP](https://db-ip.com/) 链接。
+
+如需优化首页，在可信构建目录中运行 `python3 scripts/prepare.py`，已有 world.json 时改用 `python3 scripts/prepare.py "$COUNTING_DATA"`。将生成的 classes.php、layout.php 与同版源码一起部署，确保 PHP 进程不能改写源码目录。更新网络分类、模板或地图时重新构建。生成文件与离线数据库均不提交到仓库。
+
 ## 第一个报告
 
 1. 选择「创建报告」，输入标识并决定是否设置密码。可见性在创建后固定。

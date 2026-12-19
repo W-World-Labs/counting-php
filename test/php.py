@@ -65,4 +65,44 @@ with tempfile.TemporaryDirectory(dir='/tmp') as tmp, ExitStack() as stack:
     setup('check', True)
     from probe import verify
     verify(port, origin)
+    import gzip, hashlib, json
+    def get(path, status):
+        conn = HTTPConnection('127.0.0.1', port, timeout=5)
+        conn.request('GET', path, headers={'Host': 'stats.example.org', 'Accept-Encoding': 'gzip'})
+        r = conn.getresponse()
+        body = r.read()
+        conn.close()
+        assert r.status == status and len(r.headers['X-Counting-Id']) == 32, (path, r.status)
+        return gzip.decompress(body) if r.headers.get('Content-Encoding') == 'gzip' else body
+    get('/api/ip?ip=8.8.8.8', 503)
+    csv = (b'0.0.0.0,7.255.255.255,NA,US,West,A,0,0\n'
+           b'8.0.0.0,255.255.255.255,NA,US,East,B,0,0\n'
+           b'::,ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff,EU,DE,Test,C,0,0\n')
+    archive = base / 'cities.gz'
+    archive.write_bytes(gzip.compress(csv))
+    index = base / 'index'
+    subprocess.run(['python3', root / 'scripts/build_city.py', archive,
+                    hashlib.sha1(csv).hexdigest(), index], check=True)
+    for item in index.iterdir():
+        item.rename(data / item.name)
+    for ip, city in [('7.255.255.255','A'), ('8.0.0.0','B'), ('2606:4700:4700::1111','C')]:
+        assert json.loads(get('/api/ip?ip=' + ip, 200))['city'] == city
+    for bad in ['a=1','ip=127.0.0.1','ip=::1','ip=::ffff:8.8.8.8','ip[]=8.8.8.8','ip=1&ip=8.8.8.8']:
+        get('/api/ip?' + bad, 400)
+    # Permit a single minute rollover during the burst.
+    for _ in range(121):
+        conn = HTTPConnection('127.0.0.1', port, timeout=5)
+        conn.request('GET', '/api/ip?ip=8.8.8.8', headers={'Host': 'stats.example.org'})
+        r = conn.getresponse()
+        r.read()
+        conn.close()
+        assert len(r.headers['X-Counting-Id']) == 32
+        if r.status == 429:
+            assert 1 <= int(r.headers['Retry-After']) <= 60
+            break
+        assert r.status == 200
+    else:
+        raise AssertionError('missing IP rate limit')
+    first, second = get('/', 200), get('/', 200)
+    assert b'__NONCE__' not in first and b'profiles,bench}=' in first and first != second
     print('PHP checks passed')

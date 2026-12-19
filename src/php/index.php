@@ -153,6 +153,12 @@ function clean25($msg,$stack){
  return ['message'=>$msg,'stack'=>implode("\n",$frames)];
 }
 
+if ($path === '/api/ip') {
+    $safePath = '/api/ip';
+    $kind = 'ip';
+    require __DIR__.'/ip.php';
+    ipQuery($private);
+}
 if($path==='/error'){
  $safePath='/error';$kind='telemetry';
  header('Content-Type: application/json');
@@ -322,7 +328,7 @@ function signal23(string $ip):string{
  return $age<([0,604800,21600,604800][$k]??0)?['','vpnRange','proxyIP','relay'][$k]:'';
 }
 function connection(string $asn,string $ip,string $traffic):array{
- static $classes=null; $classes??=json_decode(file_get_contents(__DIR__.'/../shared/networks.json'),true,512,JSON_THROW_ON_ERROR);
+ static $classes=null; $classes??=is_file(__DIR__.'/classes.php') ? require __DIR__.'/classes.php' : json_decode(file_get_contents(__DIR__.'/../shared/networks.json'),true,512,JSON_THROW_ON_ERROR);
  $kind=$classes[(int)substr($asn,2)]??'unknown';
  $privacy=$kind==='vpn'||$kind==='proxy';
  return ['access'=>$privacy?'unknown':$kind,'exit'=>signal23($ip)?:($privacy?$kind:($traffic==='proxy'?'fetch':'none'))];
@@ -448,12 +454,11 @@ tick('profile');
 $stack='A';
 $cityMeta=cityFile()[1];$telemetry=$telemetry??null;$feed=feeds()[1];$data=json_encode(compact('cityMeta','telemetry','feed','technical','points','rates','point','projectCount','overflow','stack','count','stats','profiles','bench','tag','ref','refs','allCount','untagged','low','protected'),JSON_HEX_TAG|JSON_INVALID_UTF8_SUBSTITUTE|JSON_UNESCAPED_UNICODE);
 if($technical&&!$report)$data=str_replace('"profiles":[]','"profiles":'.$homeProfile,$data);
-$world=json_encode(json_decode(@file_get_contents($private.'/world.json')?:'{}') ?? (object)[], JSON_HEX_TAG);
-$html=str_replace(['__WORLD__','__NONCE__','__DATA__'],[$world,$nonce,$data],file_get_contents(__DIR__.'/../web'.($technical?'/performance.html':'/console.html')));
+require __DIR__.'/render.php';
+$template = file_get_contents(__DIR__.'/../web'.($technical?'/performance.html':'/console.html'));
+$world = $technical ? '{}' : (@file_get_contents($private.'/world.json') ?: '{}');
+$gzip = function_exists('gzencode') && preg_match('/(?:^|,)\s*gzip\s*(?:,|$)/i',field('HTTP_ACCEPT_ENCODING'));
 header('Content-Type: text/html; charset=utf-8');
 header('Vary: Accept-Encoding');
-if (function_exists('gzencode') && preg_match('/(?:^|,)\s*gzip\s*(?:,|$)/i',field('HTTP_ACCEPT_ENCODING'))) {
-    $html=gzencode($html,1);
-    header('Content-Encoding: gzip');
-}
-finish($html);
+if ($gzip) header('Content-Encoding: gzip');
+finish(renderPage($template, $world, $nonce, $data, (bool)$gzip, !$technical && !$report));
